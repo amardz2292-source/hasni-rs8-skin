@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hasni Firmware Studio</title>
+<style>
+:root{--bg:#0c111a;--cd:#1b222e;--tx:#eef1f5;--mu:#8b95a5;--ac:#19c37d;--bd:#3c4656;--er:#e5484d}
+*{box-sizing:border-box;margin:0}
+body{background:var(--bg);color:var(--tx);font:15px system-ui,-apple-system,Segoe UI,sans-serif;padding:12px;padding-top:max(12px,env(safe-area-inset-top));padding-bottom:40px;max-width:640px;margin:auto}
+h1{font-size:20px;display:flex;align-items:center;gap:10px;margin:6px 0 12px}
+h1 i{width:32px;height:32px;border-radius:50%;background:var(--ac);color:#04140c;display:flex;align-items:center;justify-content:center;font-style:normal;font-weight:800}
+.c{background:var(--cd);border-radius:14px;padding:12px;margin-bottom:10px}
+.c h2{font-size:15px;margin-bottom:8px}
+small,.m{color:var(--mu);font-size:12px}
+.ok{color:var(--ac)}.er{color:var(--er)}
+label{display:block;font-size:12px;color:var(--mu);margin:6px 0 2px}
+input,select{width:100%;padding:9px;border-radius:10px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);font-size:14px}
+.r{display:flex;gap:6px}.r>*{flex:1;min-width:0}
+button{padding:11px;border:0;border-radius:11px;background:var(--ac);color:#04140c;font-weight:700;font-size:14px;width:100%;margin-top:8px}
+button.s{background:var(--cd);color:var(--tx);border:1px solid var(--bd)}
+button.q{width:auto;padding:6px 10px;margin:0;font-size:12px}
+canvas{width:100%;border-radius:8px;background:#000;margin-top:8px;display:block}
+.hit{display:flex;justify-content:space-between;padding:7px 4px;border-bottom:1px solid var(--bd);font-size:13px;font-family:ui-monospace,monospace}
+#hits{max-height:220px;overflow:auto}
+.g{display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+.g div{font-size:11px;color:var(--mu);text-align:center}.g canvas{margin-top:2px}
+#log{white-space:pre-wrap;font:12px ui-monospace,monospace;color:var(--mu)}
+</style>
+</head>
+<body>
+<h1><i>H</i>Hasni Firmware Studio</h1>
+
+<div class="c">
+  <h2>1. Firmware</h2>
+  <input type="file" id="fw" accept=".bin">
+  <div id="info" class="m" style="margin-top:8px">Aucun fichier. Le fichier reste sur votre téléphone (rien n'est envoyé).</div>
+  <button class="s" id="scan" disabled>Analyser le fichier</button>
+  <div id="hits"></div>
+</div>
+
+<div class="c">
+  <h2>2. Écran à modifier</h2>
+  <select id="sl"></select>
+  <div class="r">
+    <div><label>Offset (hex)</label><input id="off" placeholder="0x00000000"></div>
+    <div><label>Format</label><select id="fm"></select></div>
+  </div>
+  <div class="r">
+    <div><label>Largeur</label><input id="w" type="number"></div>
+    <div><label>Hauteur</label><input id="h" type="number"></div>
+  </div>
+  <button class="s" id="pv" disabled>Aperçu de l'image actuelle</button>
+  <button class="s" id="all" disabled>Tester tous les formats</button>
+  <div id="grid" class="g"></div>
+  <canvas id="cv" width="16" height="9"></canvas>
+  <label>Nouvelle image (PNG / JPG)</label>
+  <input type="file" id="img" accept="image/*">
+  <div id="st" class="m"></div>
+</div>
+
+<div class="c">
+  <h2>3. Générer</h2>
+  <div id="sum" class="m">Aucun remplacement.</div>
+  <button id="gen" disabled>Générer le firmware</button>
+</div>
+
+<div class="c"><h2>Journal</h2><div id="log"></div></div>
+
+<script>
+var $=function(i){return document.getElementById(i)};
+var FM={rgb565:2,argb8888:4,bgra8888:4,rgba8888:4,rgb888:3,bgr888:3};
+var SL=[{k:'boot',n:'Boot',w:1672,h:941},{k:'menu',n:'Menu principal',w:1672,h:941},{k:'list',n:'Liste des chaînes',w:1672,h:941},{k:'play',n:'Lecteur (bannière)',w:1080,h:158}];
+SL.forEach(function(s){s.off='';s.fmt='rgb565';s.raw=null});
+var fw=null,fname='',cs=null,cur=0;
+function log(t){$('log').textContent=t+'\n'+$('log').textContent}
+function ld(){try{var s=JSON.parse(localStorage.getItem('hfs')||'[]');s.forEach(function(x,i){if(SL[i]){SL[i].off=x.off;SL[i].fmt=x.fmt;SL[i].w=x.w;SL[i].h=x.h}})}catch(e){}}
+function sv(){try{localStorage.setItem('hfs',JSON.stringify(SL.map(function(s){return{off:s.off,fmt:s.fmt,w:s.w,h:s.h}})))}catch(e){}}
+ld();
+Object.keys(FM).forEach(function(f){var o=document.createElement('option');o.value=o.textContent=f;$('fm').appendChild(o)});
+SL.forEach(function(s,i){var o=document.createElement('option');o.value=i;o.textContent=s.n;$('sl').appendChild(o)});
+function show(){var s=SL[cur];$('off').value=s.off;$('fm').value=s.fmt;$('w').value=s.w;$('h').value=s.h;$('st').textContent=s.raw?'Nouvelle image prête ('+s.raw.length+' octets).':''}
+function save(){var s=SL[cur];s.off=$('off').value.trim();s.fmt=$('fm').value;s.w=+$('w').value;s.h=+$('h').value;s.raw=null;sv();summary()}
+$('sl').onchange=function(){cur=+$('sl').value;show()};
+['off','fm','w','h'].forEach(function(i){$(i).onchange=function(){save();$('st').textContent=''}});
+show();
+function summary(){
+  var n=SL.filter(function(s){return s.raw}).map(function(s){return s.n});
+  $('sum').textContent=n.length?'Remplacements : '+n.join(', '):'Aucun remplacement.';
+  $('gen').disabled=!(fw&&n.length);
+}
+/* checksum */
+var T=new Uint32Array(256);for(var i=0;i<256;i++){var c=i;for(var k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;T[i]=c>>>0}
+function crc(u){var c=0xFFFFFFFF;for(var i=0;i<u.length;i++)c=T[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0}
+function sum(u,m){var s=0;for(var i=0;i<u.length;i++)s=(s+u[i])>>>0;return m?s&0xFFFF:s}
+var SCH=[];['tail','head'].forEach(function(loc){[true,false].forEach(function(le){
+  SCH.push({n:'crc32 '+(le?'LE':'BE')+' '+loc,loc:loc,b:4,le:le,f:crc});
+  SCH.push({n:'crc32-inv '+(le?'LE':'BE')+' '+loc,loc:loc,b:4,le:le,f:function(u){return(crc(u)^0xFFFFFFFF)>>>0}});
+  SCH.push({n:'sum32 '+(le?'LE':'BE')+' '+loc,loc:loc,b:4,le:le,f:function(u){return sum(u,0)}});
+  SCH.push({n:'sum16 '+(le?'LE':'BE')+' '+loc,loc:loc,b:2,le:le,f:function(u){return sum(u,1)}});
+})});
+function parts(u,s){return s.loc==='tail'?[u.subarray(0,u.length-s.b),u.subarray(u.length-s.b)]:[u.subarray(s.b),u.subarray(0,s.b)]}
+function rd(u,le){var v=0;for(var i=0;i<u.length;i++)v=le?(v+u[i]*Math.pow(2,8*i)):(v*256+u[i]);return v}
+function detect(u){for(var i=0;i<SCH.length;i++){var p=parts(u,SCH[i]);if(rd(p[1],SCH[i].le)===SCH[i].f(p[0]))return SCH[i]}return null}
+function wr(u,s,v){var o=s.loc==='tail'?u.length-s.b:0;for(var i=0;i<s.b;i++){var sh=s.le?i:s.b-1-i;u[o+i]=Math.floor(v/Math.pow(2,8*sh))&255}}
+/* decode / encode */
+function dec(u,off,w,h,f){var b=FM[f],n=w*h*b;if(!(off>=0)||off+n>u.length)throw new Error('hors limites');
+  var im=new ImageData(w,h),o=im.data;
+  for(var i=0,p=off;i<w*h;i++,p+=b){var r,g,l;
+    if(f==='rgb565'){var v=u[p]|(u[p+1]<<8);var R=(v>>11)&31,G=(v>>5)&63,B=v&31;r=(R<<3)|(R>>2);g=(G<<2)|(G>>4);l=(B<<3)|(B>>2)}
+    else if(f==='argb8888'){r=u[p+1];g=u[p+2];l=u[p+3]}
+    else if(f==='bgra8888'||f==='bgr888'){l=u[p];g=u[p+1];r=u[p+2]}
+    else{r=u[p];g=u[p+1];l=u[p+2]}
+    o[i*4]=r;o[i*4+1]=g;o[i*4+2]=l;o[i*4+3]=255}
+  return im}
+function enc(im,f){var d=im.data,n=d.length/4,b=FM[f],u=new Uint8Array(n*b);
+  for(var i=0,p=0;i<n;i++,p+=b){var r=d[i*4],g=d[i*4+1],l=d[i*4+2];
+    if(f==='rgb565'){var v=((r>>3)<<11)|((g>>2)<<5)|(l>>3);u[p]=v&255;u[p+1]=v>>8}
+    else if(f==='argb8888'){u[p]=255;u[p+1]=r;u[p+2]=g;u[p+3]=l}
+    else if(f==='bgra8888'){u[p]=l;u[p+1]=g;u[p+2]=r;u[p+3]=255}
+    else if(f==='rgba8888'){u[p]=r;u[p+1]=g;u[p+2]=l;u[p+3]=255}
+    else if(f==='rgb888'){u[p]=r;u[p+1]=g;u[p+2]=l}
+    else{u[p]=l;u[p+1]=g;u[p+2]=r}}
+  return u}
+function draw(cv,im){cv.width=im.width;cv.height=im.height;cv.getContext('2d').putImageData(im,0,0)}
+/* fichier */
+$('fw').onchange=function(e){
+  var f=e.target.files[0];if(!f)return;fname=f.name;
+  f.arrayBuffer().then(function(b){
+    fw=new Uint8Array(b);cs=detect(fw);
+    return crypto.subtle.digest('SHA-256',b)
+  }).then(function(h){
+    var hx=Array.from(new Uint8Array(h)).map(function(x){return('0'+x.toString(16)).slice(-2)}).join('');
+    $('info').innerHTML=fname+'<br>'+fw.length+' octets<br>SHA-256 : '+hx.slice(0,24)+'…<br>Checksum : '+(cs?'<span class="ok">'+cs.n+'</span>':'<span class="er">non reconnu</span>');
+    $('scan').disabled=false;$('pv').disabled=false;$('all').disabled=false;summary();log('Firmware chargé : '+fname)
+  }).catch(function(){log('Erreur de lecture')});
+};
+function hex(n){return '0x'+('00000000'+n.toString(16).toUpperCase()).slice(-8)}
+$('scan').onclick=function(){
+  var u=fw,n=u.length,out=[],dv=new DataView(u.buffer);
+  for(var i=0;i<n-16&&out.length<200;i++){var c=u[i],t=null;
+    if(c===0x89&&u[i+1]===0x50&&u[i+2]===0x4E&&u[i+3]===0x47)t='PNG';
+    else if(c===0xFF&&u[i+1]===0xD8&&u[i+2]===0xFF)t='JPEG';
+    else if(c===0x42&&u[i+1]===0x4D){var sz=dv.getUint32(i+2,true),dib=dv.getUint32(i+14,true);
+      if(dv.getUint32(i+6,true)===0&&[12,40,52,56,108,124].indexOf(dib)>-1&&sz>0&&sz<=n-i)t='BMP '+dv.getInt32(i+18,true)+'x'+Math.abs(dv.getInt32(i+22,true))}
+    else if(c===0x1F&&u[i+1]===0x8B&&u[i+2]===8)t='GZIP';
+    else if(c===0x68&&u[i+1]===0x73&&u[i+2]===0x71&&u[i+3]===0x73)t='SQUASHFS';
+    else if(c===0x45&&u[i+1]===0x3D&&u[i+2]===0xCD&&u[i+3]===0x28)t='CRAMFS';
+    else if(c===0x28&&u[i+1]===0xCD&&u[i+2]===0x3D&&u[i+3]===0x45)t='CRAMFS-BE';
+    else if(c===0x27&&u[i+1]===5&&u[i+2]===0x19&&u[i+3]===0x56)t='UIMAGE';
+    if(t)out.push([i,t])}
+  var H=$('hits');H.innerHTML='';
+  if(!out.length)H.innerHTML='<div class="m">Aucune signature. Les images sont peut-être brutes : utilisez « Tester tous les formats ».</div>';
+  out.forEach(function(x){var d=document.createElement('div');d.className='hit';d.innerHTML='<span>'+hex(x[0])+'</span><span>'+x[1]+'</span>';
+    d.onclick=function(){$('off').value=hex(x[0]);save();log('Offset '+hex(x[0])+' → '+SL[cur].n)};H.appendChild(d)});
+  log(out.length+' signature(s). Touchez une ligne pour l\'utiliser comme offset.');
+};
+function cfg(){var s=SL[cur];return{off:parseInt(s.off,16)||parseInt(s.off,10)||0,w:s.w,h:s.h,f:s.fmt}}
+$('pv').onclick=function(){var c=cfg();try{draw($('cv'),dec(fw,c.off,c.w,c.h,c.f));log('Aperçu '+c.f+' à '+hex(c.off))}catch(e){log('Aperçu impossible : '+e.message)}};
+$('all').onclick=function(){var c=cfg(),G=$('grid');G.innerHTML='';
+  Object.keys(FM).forEach(function(f){var d=document.createElement('div'),cv=document.createElement('canvas');
+    try{draw(cv,dec(fw,c.off,c.w,c.h,f))}catch(e){cv.width=16;cv.height=9}
+    d.appendChild(cv);d.appendChild(document.createTextNode(f));d.onclick=function(){$('fm').value=f;save();log('Format '+f+' choisi')};G.appendChild(d)});
+  log('Touchez le format dont l\'image est nette.')};
+$('img').onchange=function(e){
+  var f=e.target.files[0];if(!f)return;var s=SL[cur],c=cfg();
+  var im=new Image();im.onload=function(){
+    var cv=document.createElement('canvas');cv.width=s.w;cv.height=s.h;var x=cv.getContext('2d');
+    x.fillStyle='#000';x.fillRect(0,0,s.w,s.h);x.drawImage(im,0,0,s.w,s.h);
+    var d=x.getImageData(0,0,s.w,s.h);s.raw=enc(d,s.fmt);draw($('cv'),d);
+    $('st').textContent='Nouvelle image prête ('+s.raw.length+' octets, '+s.w+'×'+s.h+', '+s.fmt+').';summary();log(s.n+' : image convertie')};
+  im.onerror=function(){log('Image illisible')};im.src=URL.createObjectURL(f)};
+$('gen').onclick=function(){
+  var out=new Uint8Array(fw);var n=0;
+  for(var i=0;i<SL.length;i++){var s=SL[i];if(!s.raw)continue;
+    var off=parseInt(s.off,16)||parseInt(s.off,10)||0;
+    if(off+s.raw.length>out.length){log('REFUSÉ : '+s.n+' dépasse la fin du firmware');return}
+    out.set(s.raw,off);n++}
+  if(cs){var p=parts(out,cs);wr(out,cs,cs.f(p[0]));log('Checksum recalculé : '+cs.n)}
+  else if(!confirm('Checksum non reconnu : il ne sera PAS recalculé et le récepteur peut refuser le fichier. Continuer ?'))return;
+  var name=fname.replace(/\.bin$/i,'')+'_custom.bin';
+  var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([out]));a.download=name;document.body.appendChild(a);a.click();a.remove();
+  log(n+' image(s) remplacée(s). Taille inchangée ('+out.length+'). Original intact : le fichier chargé n\'a pas été modifié.')};
+</script>
+</body>
+</html>
